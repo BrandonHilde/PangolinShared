@@ -1024,6 +1024,7 @@ popup_run :: proc() {
 			continue
 		}
 		iw := text_w(name_str(&it.label)) + 34
+		if it.pal_n > 0 do iw += i32(it.pal_n) * 7 + 12 // the strip of colors at the right
 		if it.cmd != .None {
 			sc := shortcut_text(it.cmd)
 			if sc != "" {

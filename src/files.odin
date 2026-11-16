@@ -481,6 +481,7 @@ panel_files_grid :: proc(r: Rect) {
 	sync.mutex_unlock(&thumb_mu)
 
 	open_idx := -1 // acted on after the loop: opening a folder replaces the list
+	menu_idx := -2 // the entry right-clicked, -1 for the empty space around them
 	clip_begin(r)
 	for &e, i in files {
 		tile := Rect{r.x + FILE_PAD + i32(i) % cols * FILE_TILE_W, r.y + FILE_PAD + i32(i) / cols * FILE_TILE_H - files_scroll, FILE_TILE_W - 4, FILE_TILE_H - 4}
@@ -505,7 +506,7 @@ panel_files_grid :: proc(r: Rect) {
 		if hover {
 			title := e.name
 			if e.thumb_state == .Ready do title = fmt.tprintf("%s   %d x %d", e.name, e.img_w, e.img_h)
-			tip := Tip{title, e.is_dir ? "Double-click to go into this folder." : "Drag onto the canvas or the tab bar, or double-click to open."}
+			tip := Tip{title, e.is_dir ? "Double-click to go into this folder. Right-click to open it in the system's file manager." : "Drag onto the canvas or the tab bar, or double-click to open. Right-click to show it in the system's file manager."}
 			tooltip_hover(make_id({}, e.path), tip)
 			if ui.pressed[0] {
 				if ui.dbl_click && files_sel == i {
@@ -519,9 +520,16 @@ panel_files_grid :: proc(r: Rect) {
 				}
 				files_sel = i
 			}
+			// right-click: a menu (opened on release, since the press would close it again)
+			if ui.released[1] && !popup.open {
+				files_sel = i
+				menu_idx = i
+			}
 		}
 	}
 	clip_end()
+	if menu_idx == -2 && ui_hover(r) && ui.released[1] && !popup.open do menu_idx = -1
+	files_menu(menu_idx)
 	// where the view is in the list; the wheel moves it
 	if max_scroll > 0 {
 		content := max_scroll + r.h
@@ -537,6 +545,83 @@ panel_files_grid :: proc(r: Rect) {
 			files_drop(e.path, true)
 		}
 	}
+}
+
+// The right-click menu of the browser: for entry `idx`, or for the folder itself (-1). -2: none opened this frame,
+// but the menu may be answering.
+@(private = "file")
+files_menu :: proc(idx: int) {
+	FM_OPEN :: 0
+	FM_SHOW :: 1
+	FM_COPY :: 2
+	FM_FOLDER :: 3
+	FM_REFRESH :: 4
+	@(static) menu_path: Name // what the menu is about: a temporary entry could be gone by the time it answers
+	@(static) menu_dir: bool
+	id := make_id({}, "files-menu")
+	if idx >= -1 {
+		popup_begin(id, Rect{ui.mx, ui.my, 1, 1}, 170)
+		if idx >= 0 && idx < len(files) {
+			e := &files[idx]
+			name_set(&menu_path, e.path)
+			menu_dir = e.is_dir
+			if e.is_dir {
+				popup_item("Open", FM_OPEN, tip = "Go into this folder.")
+				popup_item("Open in File Manager", FM_SHOW, tip = "Show this folder in the system's file manager.")
+			} else {
+				popup_item("Open", FM_OPEN, tip = "Open this file, as a new tab.")
+				popup_item("Show in File Manager", FM_SHOW, tip = "Open the folder this file is in, in the system's file manager.")
+			}
+			popup_item("Copy Path", FM_COPY, tip = "Copy where this is on the computer, to paste it somewhere else.")
+			popup_sep()
+		} else {
+			name_set(&menu_path, files_dir)
+			menu_dir = true
+		}
+		popup_item("Open This Folder in File Manager", FM_FOLDER, tip = "Show the folder being browsed in the system's file manager.")
+		popup_item("Refresh", FM_REFRESH, tip = "Read the folder again, to pick up files that changed.")
+	}
+	if ui.popup_result_id != id do return
+	ui.popup_result_id = 0
+	path := strings.clone(name_str(&menu_path), context.temp_allocator)
+	switch ui.popup_result_val {
+	case FM_OPEN:
+		if menu_dir {
+			files_set_dir(path)
+		} else {
+			files_drop(path, true)
+		}
+	case FM_SHOW:
+		open_in_file_manager(menu_dir ? path : files_parent(path))
+	case FM_COPY:
+		gfx_clipboard_set(path)
+		set_statusf("Copied %s", path)
+	case FM_FOLDER:
+		open_in_file_manager(files_dir)
+	case FM_REFRESH:
+		files_refresh()
+	}
+}
+
+// Opens `dir` in the system's file manager (Explorer, Finder, or whatever the desktop uses on Linux).
+open_in_file_manager :: proc(dir: string) {
+	if dir == "" do return
+	// a file:// URL, with the characters a URL can't hold as %XX
+	sb := strings.builder_make(context.temp_allocator)
+	strings.write_string(&sb, "file://")
+	p, _ := strings.replace_all(dir, "\\", "/", context.temp_allocator)
+	if !strings.has_prefix(p, "/") do strings.write_byte(&sb, '/') // C:/... on Windows
+	for i in 0 ..< len(p) {
+		c := p[i]
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '/', '-', '_', '.', '~', ':':
+			strings.write_byte(&sb, c)
+		case:
+			fmt.sbprintf(&sb, "%%%02X", c)
+		}
+	}
+	url := strings.clone_to_cstring(strings.to_string(sb), context.temp_allocator)
+	if !sdl.OpenURL(url) do set_statusf("Could not open %s in the file manager", dir)
 }
 
 @(private = "file")

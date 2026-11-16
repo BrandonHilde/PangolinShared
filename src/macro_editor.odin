@@ -29,7 +29,7 @@ ME_LIB_W :: 180
 ME_SIDE_W :: 230
 ME_BAR_H :: 26
 ME_SEARCH_W :: 300
-ME_SEARCH_ROWS :: 14
+ME_SEARCH_ROWS :: 24 // at most
 ME_LABEL_W :: 0 // widgets show their own label
 ME_CURVE_ROWS :: 7 // rows a curve takes on its node
 ME_SCROLL_W :: 6 // the side panel's scroll bar
@@ -69,6 +69,7 @@ Macro_Editor :: struct {
 	search_at:    Vec2, // where the new node goes (graph)
 	search_text:  Name,
 	search_pick:  int,
+	search_top:   int, // the first row of the list in view
 	search_focus: bool,
 	search_wire:  bool, // the new node gets connected to `wire`
 	lib_filter:   Name,
@@ -81,9 +82,16 @@ Macro_Editor :: struct {
 	edit_buf:     Name, // the text being typed into a node's field
 	edit_node:    int,
 	edit_key:     string,
+	edit_id:      u32, // the field typing in it
 	fit:          bool, // frame the whole graph once the canvas size is known
 	curve_id:     u32, // the curve whose point is being dragged
 	curve_pt:     int,
+	// the color picker opened from a Color setting's swatch: the node (0: closed), the setting, the swatch it hangs from
+	cpick_node:   int,
+	cpick_key:    string,
+	cpick_from:   u32,
+	cpick_anchor: Rect,
+	cpick_state:  Color_Pick,
 }
 
 me: Macro_Editor
@@ -139,6 +147,7 @@ me_load :: proc(m: ^Macro) {
 	name_set(&me.lib_name, m.name)
 	name_set(&me.name, m.name)
 	me.dirty = false
+	me.cpick_node = 0
 	me_reset_view()
 	me_set_msg(false, "Editing %s", m.name)
 }
@@ -151,6 +160,7 @@ me_new :: proc() {
 	name_set(&me.lib_name, "")
 	name_set(&me.name, macro_unique_name("New macro"))
 	me.dirty = false
+	me.cpick_node = 0
 	me_reset_view()
 	me_set_msg(false, "A new macro: add nodes and wire them from Start")
 }
@@ -473,12 +483,93 @@ macro_editor_ui :: proc(r: Rect) {
 		me_frame_all()
 	}
 
+	// the color picker sits over everything: the pointer on it doesn't reach what is below
+	if me.search do me.cpick_node = 0
+	if me.cpick_node != 0 && IsKeyPressed(.ESCAPE) && ui.focus_id == 0 && ui.input_layer <= 1 {
+		me.cpick_node = 0
+		gfx.key_pressed[key_scancode(.ESCAPE)] = false // it closes the picker, not the editor
+	}
+	layer := ui.layer
+	if me.cpick_node != 0 && in_rect(me_cpick_rect(), ui.mx, ui.my) do ui.layer = -1
 	me_keys()
 	me_canvas(body)
 	me_library(lib)
 	me_side(side)
 	me_bar(bar)
+	ui.layer = layer
+	me_color_pick()
 	me_live_sync()
+}
+
+// Where the color picker shows: under its swatch, kept inside the window.
+@(private = "file")
+me_cpick_rect :: proc() -> Rect {
+	W :: 214
+	H :: 176
+	a := me.cpick_anchor
+	x := clamp(a.x, 4, i32(ui.w) - W - 4)
+	y := a.y + a.h + 4
+	if y + H > i32(ui.h) - 4 do y = a.y - H - 4
+	return {x, max(y, 4), W, H}
+}
+
+// The color picker of a Color setting: drag in it to change the color, or type it below. A click elsewhere, or Esc,
+// closes it.
+@(private = "file")
+me_color_pick :: proc() {
+	if me.cpick_node == 0 do return
+	n := macro_node(me.m, me.cpick_node)
+	def := n != nil ? macro_def_find(n.kind) : nil
+	si := -1
+	if def != nil {
+		for &st, i in def.settings do if st.key == me.cpick_key && st.type == .Color do si = i
+	}
+	if si < 0 || macro_wire_from(me.m, n.id, me.cpick_key) != 0 {
+		me.cpick_node = 0
+		return
+	}
+	s := &def.settings[si]
+	r := me_cpick_rect()
+	if ui.pressed[0] && !in_rect(r, ui.mx, ui.my) && !in_rect(me.cpick_anchor, ui.mx, ui.my) {
+		me.cpick_node = 0
+		return
+	}
+	draw_shadow(f32(r.x), f32(r.y) + 3, f32(r.w), f32(r.h), RADIUS, 12, Color{0, 0, 0, 140})
+	ctl_surface(r, C_PANEL, C_RING_HI)
+	c := macro_node_own_values(n, def)[si].col
+	pick := Rect{r.x + 8, r.y + 8, r.w - 16, r.h - 16 - 26}
+	if color_pick_panel(pick, &c, &me.cpick_state) {
+		macro_set_arg(me.m, n, s.key, macro_value_text(s, {col = c}))
+		me.dirty = true
+	}
+	// the color as it is now, and a field to type one
+	row := Rect{r.x + 8, r.y + r.h - 8 - 18, r.w - 16, 18}
+	sw := Rect{row.x, row.y, 30, row.h}
+	swatch_draw(sw, c)
+	tip := Tip{s.name, "Type a color: #rrggbb, #rgb, #rrggbbaa, rgb(255, 128, 0), hsl(30, 100%, 50%), or a name such as teal or cornflowerblue."}
+	if t, changed := text_box(n, s, Rect{sw.x + sw.w + 6, row.y, row.w - sw.w - 6, row.h}, macro_value_text(s, {col = c}), tip); changed {
+		if nv, ok := macro_value_parse(s, t); ok {
+			macro_set_arg(me.m, n, s.key, macro_value_text(s, nv))
+			me.dirty = true
+		}
+	}
+}
+
+// A color, over a checkerboard where it is see-through.
+swatch_draw :: proc(r: Rect, c: Color) {
+	if c.a < 255 {
+		cell :: 4
+		clip_begin(r)
+		for y := r.y; y < r.y + r.h; y += cell {
+			for x := r.x; x < r.x + r.w; x += cell {
+				odd := ((x - r.x) / cell + (y - r.y) / cell) % 2 == 1
+				fill_rect({x, y, cell, cell}, odd ? Color{200, 200, 200, 255} : Color{140, 140, 140, 255})
+			}
+		}
+		clip_end()
+	}
+	draw_rrect(f32(r.x), f32(r.y), f32(r.w), f32(r.h), RADIUS, c)
+	draw_rrect_outline(f32(r.x), f32(r.y), f32(r.w), f32(r.h), RADIUS, C_RING_HI)
 }
 
 // A layer effect shows its edits on the canvas as they happen: once the mouse is up and no field is being typed in,
@@ -641,7 +732,7 @@ me_frame_all :: proc() {
 me_search_open :: proc(at: Vec2, from_wire: bool) {
 	me.search = true
 	me.search_at = at
-	me.search_pick = 0
+	me.search_pick, me.search_top = 0, 0
 	me.search_focus = true
 	me.search_wire = from_wire
 	name_set(&me.search_text, "")
@@ -840,7 +931,7 @@ on_widget :: proc(p: Vec2) -> bool {
 @(private = "file")
 me_canvas_input :: proc(r: Rect, mouse: Vec2, inside: bool) {
 	// zoom with the wheel, around the pointer (not over a widget: the wheel changes its value)
-	if inside && ui.wheel != 0 && !on_widget(mouse) {
+	if inside && ui.wheel != 0 && !on_widget(mouse) && !(me.search && in_rect(me_search_rect(), i32(mouse.x), i32(mouse.y))) {
 		STEPS := [?]f32{0.3, 0.4, 0.5, 0.6, 0.7, 0.85, 1}
 		at := 0
 		for z, i in STEPS do if abs(z - me.zoom) < abs(STEPS[at] - me.zoom) do at = i
@@ -902,6 +993,13 @@ me_canvas_input :: proc(r: Rect, mouse: Vec2, inside: bool) {
 		me.drag = .None
 		me_search_open(to_graph(mouse), false)
 		return
+	}
+	// right-click the empty canvas: the search, to add a node there
+	if ui.released[1] && me.drag == .None && node_at(mouse) == 0 && !on_widget(mouse) {
+		if _, on_port := port_at(mouse); !on_port {
+			me_search_open(to_graph(mouse), false)
+			return
+		}
 	}
 	if !ui.pressed[0] do return
 	me.search = false
@@ -1065,6 +1163,13 @@ me_row :: proc(n: ^Macro_Node, def: ^Macro_Def, s: ^Macro_Setting, i: int, row: 
 		} else {
 			v := macro_node_own_values(n, def)[i]
 			txt = fmt.tprintf("%s: %s", s.name, setting_text(s, v))
+			if s.type == .Color && rr.h >= 4 {
+				// the color itself, before its code
+				sz := rr.h
+				swatch_draw(Rect{rr.x, rr.y, sz + sz / 2, sz}, v.col)
+				rr.x += sz + sz / 2 + max(sz / 3, 2)
+				rr.w -= sz + sz / 2 + max(sz / 3, 2)
+			}
 		}
 		if fs >= 7 do draw_text(f32(rr.x), f32(rr.y) + (f32(rr.h) - text_cap(fs)) / 2, txt, from != 0 ? TYPE_COLORS[s.type] : C_TEXT_DIM, fs)
 		return
@@ -1131,10 +1236,24 @@ setting_widget :: proc(n: ^Macro_Node, s: ^Macro_Setting, i: int, r: Rect, v: Ma
 	case .Color:
 		lw := text_w(s.name) + 8
 		text(r.x, r.y + (r.h - FONT_CAP) / 2, s.name, C_TEXT_DIM)
+		// the swatch opens the picker; the field takes a typed color
 		sw := Rect{r.x + lw, r.y, r.h + 6, r.h}
-		draw_rrect(f32(sw.x), f32(sw.y), f32(sw.w), f32(sw.h), RADIUS, v.col)
-		draw_rrect_outline(f32(sw.x), f32(sw.y), f32(sw.w), f32(sw.h), RADIUS, C_RING_HI)
-		if t, changed := text_box(n, s, Rect{sw.x + sw.w + 4, r.y, r.w - lw - sw.w - 4, r.h}, macro_value_text(s, v), tip); changed {
+		sid := make_id(sw, fmt.tprintf("cpick%d.%s", n.id, s.key))
+		mine := me.cpick_node == n.id && me.cpick_key == s.key
+		clicked, _, hover := button_behavior(sid, sw, {"Pick the color", "Click to choose the color with a picker, or type it in the box beside it."})
+		swatch_draw(sw, v.col)
+		if hover || (mine && me.cpick_from == sid) do draw_rrect_outline(f32(sw.x), f32(sw.y), f32(sw.w), f32(sw.h), RADIUS, WHITE)
+		if clicked {
+			if mine && me.cpick_from == sid {
+				me.cpick_node = 0
+			} else {
+				me.cpick_node, me.cpick_key, me.cpick_from, me.cpick_anchor = n.id, s.key, sid, sw
+				me.cpick_state = {}
+			}
+		}
+		if mine && me.cpick_from == sid do me.cpick_anchor = sw // it follows the node when the view moves
+		ftip := Tip{s.name, fmt.tprintf("%s Type a color: #rrggbb, #rgb, rgb(255, 128, 0), hsl(30, 100%%, 50%%) or a name such as teal. Or click the swatch to pick it.", s.help)}
+		if t, changed := text_box(n, s, Rect{sw.x + sw.w + 4, r.y, r.w - lw - sw.w - 4, r.h}, macro_value_text(s, v), ftip); changed {
 			if nv, ok := macro_value_parse(s, t); ok do set(n, s, nv)
 		}
 	case .Text:
@@ -1314,10 +1433,12 @@ curve_widget :: proc(n: ^Macro_Node, s: ^Macro_Setting, r: Rect, v: Macro_Value,
 @(private = "file")
 text_box :: proc(n: ^Macro_Node, s: ^Macro_Setting, r: Rect, shown: string, tip: Tip) -> (text: string, changed: bool) {
 	id := make_id(r, "text")
-	mine := me.edit_node == n.id && me.edit_key == s.key
+	// the same setting can show in two fields at once (on its node and in the side panel, or in the color picker):
+	// the buffer belongs to the one being typed in, and the other must leave it alone
+	mine := me.edit_node == n.id && me.edit_key == s.key && me.edit_id == id
 	if ui.focus_id == id && !mine {
 		// it took the keyboard last frame: start from the stored value
-		me.edit_node, me.edit_key = n.id, s.key
+		me.edit_node, me.edit_key, me.edit_id = n.id, s.key, id
 		name_set(&me.edit_buf, shown)
 		mine = true
 	}
@@ -1339,10 +1460,17 @@ text_box :: proc(n: ^Macro_Node, s: ^Macro_Setting, r: Rect, shown: string, tip:
 @(private = "file")
 me_search_rect :: proc() -> Rect {
 	p := to_screen(me.search_at)
-	h := i32(22 + ME_SEARCH_ROWS * 16 + 6)
-	x := clamp(i32(p.x), me.canvas.x + 4, me.canvas.x + me.canvas.w - ME_SEARCH_W - 4)
+	h := i32(22 + me_search_rows() * 16 + 6)
+	w := min(i32(ME_SEARCH_W), max(me.canvas.w - 8, 160)) // a narrow canvas gets a narrower list, not one under the panels
+	x := max(min(i32(p.x), me.canvas.x + me.canvas.w - w - 4), me.canvas.x + 4)
 	y := clamp(i32(p.y), me.canvas.y + 4, me.canvas.y + me.canvas.h - h - 4)
-	return {x, y, ME_SEARCH_W, h}
+	return {x, y, w, h}
+}
+
+// How many rows the search list shows: as many as the canvas has room for, within reason.
+@(private = "file")
+me_search_rows :: proc() -> int {
+	return clamp(int((me.canvas.h - 8 - 28) / 16), 6, ME_SEARCH_ROWS)
 }
 
 // A node the search offers: the node itself, or the node with one of its choices already picked.
@@ -1377,7 +1505,15 @@ macro_search :: proc(query: string, fits: proc(_: ^Macro_Def) -> bool = nil) -> 
 		case len(words) == 0:
 			score = 1
 		case has_all(name, words):
-			score = strings.has_prefix(name, q) ? 100 : 80
+			// the name starts with what was typed, or one of its words does ("layer" finds Pick Layer)
+			switch {
+			case strings.has_prefix(name, q):
+				score = 100
+			case strings.contains(name, fmt.tprintf(" %s", words[0])):
+				score = 90
+			case:
+				score = 80
+			}
 		case has_all(place, words):
 			score = 60
 		case has_all(fmt.tprintf("%s %s", place, strings.to_lower(d.help, context.temp_allocator)), words):
@@ -1392,12 +1528,21 @@ macro_search :: proc(query: string, fits: proc(_: ^Macro_Def) -> bool = nil) -> 
 				in_choice := false
 				for w in words do if strings.contains(lc, w) do in_choice = true
 				if !in_choice || !has_all(fmt.tprintf("%s %s %s", lc, place, strings.to_lower(s.name, context.temp_allocator)), words) do continue
-				sc := lc == q ? 95 : (strings.has_prefix(lc, q) ? 90 : 70)
+				// below every node whose own name matches: one of a node's choices is the closer look
+				sc := lc == q ? 78 : (strings.has_prefix(lc, q) ? 75 : 65)
 				append(&out, Macro_Hit{d, si, ci, fmt.tprintf("%s: %s", d.name, c), sc})
 			}
 		}
 	}
-	slice.stable_sort_by(out[:], proc(a, b: Macro_Hit) -> bool {return a.score > b.score})
+	// what was typed is in what the list shows: those only. Matches on a node's category or description alone (New
+	// Group for "layer") come in only when nothing shows the words
+	if len(words) > 0 {
+		shown := make([dynamic]Macro_Hit, 0, len(out), context.temp_allocator)
+		for h in out do if has_all(strings.to_lower(h.label, context.temp_allocator), words) do append(&shown, h)
+		if len(shown) > 0 do out = shown
+	}
+	// equal scores: the shorter name first, it is the closer match ("Pick Layer" before "Merge Selected Layers / Down")
+	slice.stable_sort_by(out[:], proc(a, b: Macro_Hit) -> bool {return a.score > b.score || a.score == b.score && len(a.label) < len(b.label)})
 	return out[:]
 }
 
@@ -1406,25 +1551,31 @@ macro_search :: proc(query: string, fits: proc(_: ^Macro_Def) -> bool = nil) -> 
 defs_matching :: proc(query: string, wire_only: bool) -> []^Macro_Def {
 	out := make([dynamic]^Macro_Def, context.temp_allocator)
 	words := strings.fields(strings.to_lower(query, context.temp_allocator), context.temp_allocator)
-	add :: proc(out: ^[dynamic]^Macro_Def, d: ^Macro_Def, words: []string, wire_only: bool) {
+	// the nodes whose name has the words; only when none has them, those whose category does
+	add :: proc(out: ^[dynamic]^Macro_Def, d: ^Macro_Def, words: []string, wire_only, by_name: bool) {
 		if d.kind == .Start do return
 		if wire_only && !def_fits_wire(d) do return
-		hay := strings.to_lower(fmt.tprintf("%s %s %s", d.name, d.category, d.id), context.temp_allocator)
+		hay := strings.to_lower(by_name ? d.name : fmt.tprintf("%s %s %s", d.name, d.category, d.id), context.temp_allocator)
 		for w in words do if !strings.contains(hay, w) do return
 		append(out, d)
 	}
-	for &d in macro_shared_defs() do add(&out, &d, words, wire_only)
-	for &d in macro_catalogue() do add(&out, &d, words, wire_only)
+	for by_name in ([2]bool{true, false}) {
+		for &d in macro_shared_defs() do add(&out, &d, words, wire_only, by_name)
+		for &d in macro_catalogue() do add(&out, &d, words, wire_only, by_name)
+		if len(out) > 0 || len(words) == 0 do break
+	}
 	return out[:]
 }
 
 @(private = "file")
 me_search :: proc(r: Rect) {
+	rows := me_search_rows()
 	ui.layer = 0
 	draw_shadow(f32(r.x), f32(r.y) + 3, f32(r.w), f32(r.h), RADIUS, 12, Color{0, 0, 0, 140})
 	ctl_surface(r, C_PANEL, C_RING_HI)
 	fr := Rect{r.x + 4, r.y + 4, r.w - 8, 14}
-	_, submitted := text_field(fr, &me.search_text, {"Find a node", "Type part of a node's name or category. Up and Down pick, Enter adds it, Esc closes."})
+	typed, submitted := text_field(fr, &me.search_text, {"Find a node", "Type part of a node's name or category. Up and Down pick (or scroll with the wheel), Enter adds it, Esc closes."})
+	if typed do me.search_pick, me.search_top = 0, 0
 	if me.search_focus {
 		ui.focus_id = make_id(fr, "text")
 		ui.caret = me.search_text.n
@@ -1433,13 +1584,27 @@ me_search :: proc(r: Rect) {
 		me.search_focus = false
 	}
 	list := macro_search(name_str(&me.search_text), me.search_wire ? def_fits_wire : nil)
-	if IsKeyPressed(.DOWN) || IsKeyPressedRepeat(.DOWN) do me.search_pick += 1
-	if IsKeyPressed(.UP) || IsKeyPressedRepeat(.UP) do me.search_pick -= 1
+	keyed := false
+	if IsKeyPressed(.DOWN) || IsKeyPressedRepeat(.DOWN) {
+		me.search_pick += 1
+		keyed = true
+	}
+	if IsKeyPressed(.UP) || IsKeyPressedRepeat(.UP) {
+		me.search_pick -= 1
+		keyed = true
+	}
 	me.search_pick = clamp(me.search_pick, 0, max(len(list) - 1, 0))
-	first := max(me.search_pick - ME_SEARCH_ROWS + 1, 0)
+	// the wheel scrolls the list; the arrow keys bring the picked row into view
+	if in_rect(r, ui.mx, ui.my) && ui.wheel != 0 do me.search_top -= int(ui.wheel) * 3
+	if keyed {
+		if me.search_pick < me.search_top do me.search_top = me.search_pick
+		if me.search_pick >= me.search_top + rows do me.search_top = me.search_pick - rows + 1
+	}
+	me.search_top = clamp(me.search_top, 0, max(len(list) - rows, 0))
+	first := me.search_top
 	pick := -1
 	if submitted && len(list) > 0 do pick = me.search_pick
-	for i in first ..< min(len(list), first + ME_SEARCH_ROWS) {
+	for i in first ..< min(len(list), first + rows) {
 		h := list[i]
 		d := h.def
 		row := Rect{r.x + 4, r.y + 22 + i32(i - first) * 16, r.w - 8, 16}
@@ -1455,6 +1620,13 @@ me_search :: proc(r: Rect) {
 		}
 	}
 	if len(list) == 0 do text(r.x + 10, r.y + 28, "No node matches", C_TEXT_DIM)
+	if len(list) > rows {
+		// where the view is in a long list
+		track := Rect{r.x + r.w - 4, r.y + 22, 2, i32(rows) * 16}
+		th := max(track.h * i32(rows) / i32(len(list)), 10)
+		ty := track.y + (track.h - th) * i32(first) / i32(max(len(list) - rows, 1))
+		draw_rrect(f32(track.x), f32(ty), 2, f32(th), 1, C_RING_HI)
+	}
 	if pick >= 0 {
 		h := list[pick]
 		id := me_add(h.def.id, me.search_at)

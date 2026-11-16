@@ -605,12 +605,9 @@ macro_num_text :: proc(n: f64) -> string {
 	return strings.trim_suffix(s, ".")
 }
 
+// A color as typed: a hex code, rgb() / hsl(), or a CSS color name (css_color_parse).
 macro_parse_color :: proc(t: string) -> (c: Color, ok: bool) {
-	h := strings.trim_prefix(t, "#")
-	if len(h) != 6 && len(h) != 8 do return
-	n := strconv.parse_u64_of_base(h, 16) or_return
-	if len(h) == 6 do n = n << 8 | 0xff
-	return Color{u8(n >> 24), u8(n >> 16), u8(n >> 8), u8(n)}, true
+	return css_color_parse(t)
 }
 
 // ---------------------------------------------------------------------------
