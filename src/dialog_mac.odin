@@ -37,7 +37,8 @@ native_dialog_mac :: proc(save: bool, title: string, filters: []Filter, def_ext,
 		fmt.sbprintf(&sb, " default location (POSIX file %s)", as_string(start_dir))
 	}
 	strings.write_string(&sb, "\nPOSIX path of f")
-	state, out, _, err := os.process_exec({command = {"osascript", "-e", strings.to_string(sb)}}, context.temp_allocator)
+	// the window keeps answering while the panel is open (no beachball)
+	state, out, err := process_exec_responsive({"osascript", "-e", strings.to_string(sb)})
 	if err != nil {
 		set_status("The file panel could not be shown (osascript failed to start)")
 		return "", false
