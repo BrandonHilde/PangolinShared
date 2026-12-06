@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:strings"
+import "core:thread"
 import "core:unicode/utf8"
 import sdl "vendor:sdl3"
 import stbi "vendor:stb/image"
@@ -1266,6 +1267,39 @@ draw_dot :: proc(p: Vec2, r: f32, color: Color) {
 }
 
 // Native dialogs swallow the key / button releases that happen while they are open.
+// Runs a helper program and waits for it, as os.process_exec does, for the file pickers of Linux (zenity, kdialog).
+// The program runs on another thread while this one keeps taking the window's events: a window that goes silent
+// for a few seconds, as it would while a picker stays open, is offered to the user as "not responding". The events
+// stay queued for the next gfx_poll, as they did when this waited without taking them.
+process_exec_responsive :: proc(cmd: []string, allocator := context.temp_allocator) -> (state: os.Process_State, stdout: []u8, err: os.Error) {
+	Job :: struct {
+		cmd:       []string,
+		allocator: runtime.Allocator,
+		state:     os.Process_State,
+		out, errs: []u8,
+		err:       os.Error,
+	}
+	job := Job{cmd = cmd, allocator = context.allocator}
+	run :: proc(j: ^Job) {
+		j.state, j.out, j.errs, j.err = os.process_exec({command = j.cmd}, j.allocator)
+	}
+	if t := thread.create_and_start_with_poly_data(&job, run); t != nil {
+		for !thread.is_done(t) {
+			sdl.PumpEvents()
+			sdl.Delay(10)
+		}
+		thread.destroy(t)
+	} else {
+		run(&job) // no thread to be had: wait the plain way
+	}
+	defer delete(job.out, job.allocator)
+	defer delete(job.errs, job.allocator)
+	if job.err != nil do return job.state, nil, job.err
+	stdout = make([]u8, len(job.out), allocator)
+	copy(stdout, job.out)
+	return job.state, stdout, nil
+}
+
 gfx_reset_input :: proc() {
 	gfx.key_down = {}
 	gfx.key_pressed = {}
