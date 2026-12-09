@@ -271,6 +271,7 @@ ui_begin_frame :: proc() {
 	append(&ui.chars, ..gfx.chars[:])
 	ui.dt = gfx.dt
 	ui.time = gfx_time()
+	wheel_gesture_update()
 	ui.cursor = .DEFAULT
 	ui.hide_cursor = false
 	ui.tip, ui.tip_desc = {}, false
@@ -288,6 +289,58 @@ ui_begin_frame :: proc() {
 		ui.last_click_x, ui.last_click_y = ui.mx, ui.my
 	}
 	ui.layer = 0
+}
+
+// ---------------------------------------------------------------------------
+// Wheel gestures. A control that the wheel changes (a combo, slider or number field) often sits in an area that the
+// wheel scrolls (a side panel, a long dialog). Each gesture goes to one of them: the one under the pointer when it
+// began. A gesture that starts on a control changes only the control, so the panel doesn't scroll away under the
+// pointer while you step through a list; one that starts elsewhere only scrolls, so a control that scrolls under
+// the pointer isn't changed by accident. A gesture ends when the wheel rests for a moment or the pointer moves.
+// ---------------------------------------------------------------------------
+
+Wheel_Owner :: enum u8 {
+	None,
+	Control,
+	Scroll,
+}
+
+WHEEL_GESTURE_GAP :: 0.3 // seconds without a wheel step that end a gesture
+WHEEL_GESTURE_MOVE :: 4 // pointer movement, in interface pixels, that ends a gesture
+
+wheel_owner: Wheel_Owner
+@(private = "file")
+wheel_claimed, wheel_claimed_last: bool // a wheel-taking control was under the pointer this frame / last frame
+@(private = "file")
+wheel_last_t: f64
+@(private = "file")
+wheel_at: [2]i32
+
+@(private = "file")
+wheel_gesture_update :: proc() {
+	wheel_claimed_last, wheel_claimed = wheel_claimed, false
+	moved := max(abs(ui.mx - wheel_at.x), abs(ui.my - wheel_at.y)) > WHEEL_GESTURE_MOVE
+	if wheel_owner != .None && (ui.time - wheel_last_t > WHEEL_GESTURE_GAP || moved) do wheel_owner = .None
+	if ui.wheel == 0 && ui.wheel_h == 0 do return
+	if wheel_owner == .None {
+		// hover is last frame's, as the pointer hasn't moved since
+		wheel_owner = wheel_claimed_last ? .Control : .Scroll
+		wheel_at = {ui.mx, ui.my}
+	}
+	wheel_last_t = ui.time
+}
+
+// A control the wheel changes calls this with whether the pointer is on it: returns the wheel step it should
+// take, 0 when the gesture belongs to a scrolling area.
+wheel_take :: proc(hover: bool) -> f32 {
+	if !hover do return 0
+	wheel_claimed = true
+	return wheel_owner == .Scroll ? 0 : ui.wheel
+}
+
+// The wheel step for an area that scrolls: 0 when the gesture belongs to a control.
+wheel_for_scroll :: proc() -> f32 {
+	return wheel_owner == .Control ? 0 : ui.wheel
 }
 
 ui_end_frame :: proc() {
@@ -648,13 +701,13 @@ slider :: proc(r: Rect, v: ^int, lo, hi: int, label: string, tip: Tip, suffix :=
 			changed = true
 		}
 	}
-	if hover && ui.wheel != 0 {
+	if wh := wheel_take(hover); wh != 0 {
 		wheel_step := step
 		if curve != 1 {
 			wheel_step = max(v^ / 10, 1)
 		}
-		nv := clamp(v^ + (ui.wheel > 0 ? wheel_step : -wheel_step), lo, hi)
-		if ui.shift do nv = slider_chunk(v^, lo, hi, suffix, curve, ui.wheel > 0 ? 1 : -1)
+		nv := clamp(v^ + (wh > 0 ? wheel_step : -wheel_step), lo, hi)
+		if ui.shift do nv = slider_chunk(v^, lo, hi, suffix, curve, wh > 0 ? 1 : -1)
 		nv = on_step(nv, lo, hi, step)
 		if nv != v^ {
 			v^ = nv
@@ -878,8 +931,8 @@ field_int :: proc(r: Rect, v: ^int, lo, hi: int, tip: Tip) -> bool {
 			ui.caret = ui.edit.n
 			caret_show()
 		}
-		if hover && ui.wheel != 0 {
-			nv := clamp(v^ + (ui.wheel > 0 ? 1 : -1), lo, hi)
+		if wh := wheel_take(hover); wh != 0 {
+			nv := clamp(v^ + (wh > 0 ? 1 : -1), lo, hi)
 			if nv != v^ {
 				v^ = nv
 				changed = true
@@ -1355,8 +1408,8 @@ combo :: proc(r: Rect, items: []string, cur: int, tip: Tip, shown := "", item_ti
 	if !changed && len(items) > 1 {
 		is_open := popup.open && popup.owner == id
 		dir := 0
-		if hover && ui.wheel != 0 {
-			dir = ui.wheel > 0 ? -1 : 1
+		if wh := wheel_take(hover); wh != 0 {
+			dir = wh > 0 ? -1 : 1
 		} else if hover || is_open {
 			if IsKeyPressed(.UP) {
 				dir = -1
@@ -1547,7 +1600,7 @@ dialog_frame :: proc(title: string, w_in, h_in: i32, dim := true, docked := fals
 		dialog_scroll = 0
 		return c
 	}
-	if in_rect(box, ui.mx, ui.my) do dialog_scroll -= i32(ui.wheel) * 24
+	if in_rect(box, ui.mx, ui.my) do dialog_scroll -= i32(wheel_for_scroll()) * 24
 	dialog_scroll = clamp(dialog_scroll, 0, extra)
 	th := max(c.h * c.h / (c.h + extra), 12)
 	draw_rrect(f32(x + w - 5), f32(c.y + dialog_scroll * (c.h - th) / extra), 3, f32(th), 1, C_RING_HI)

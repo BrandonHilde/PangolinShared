@@ -1747,7 +1747,7 @@ me_side :: proc(r: Rect) {
 		return
 	}
 	// a tall node (a curve, many settings) scrolls with the wheel, or the bar on the right
-	if ui_hover(props) && ui.wheel != 0 && me.curve_id == 0 do me.side_scroll -= i32(ui.wheel * 40)
+	if wh := wheel_for_scroll(); ui_hover(props) && wh != 0 && me.curve_id == 0 do me.side_scroll -= i32(wh * 40)
 	me.side_scroll = clamp(me.side_scroll, 0, max(me.side_h - props.h, 0))
 	if me.side_h > props.h {
 		me_side_scrollbar(Rect{props.x + props.w - ME_SCROLL_W, props.y, ME_SCROLL_W, props.h}, props.h)

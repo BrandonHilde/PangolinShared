@@ -60,10 +60,10 @@ oslider :: proc(label: string, w: i32, v: ^int, lo, hi: int, tip: Tip, suffix :=
 			changed = true
 		}
 	}
-	if n.hovered && ui.wheel != 0 {
+	if wh := wheel_take(n.hovered); wh != 0 {
 		step := curve != 1 ? max(v^ / 10, 1) : 1
-		nv := clamp(v^ + (ui.wheel > 0 ? step : -step), lo, hi)
-		if ui.shift do nv = slider_chunk(v^, lo, hi, suffix, curve, ui.wheel > 0 ? 1 : -1)
+		nv := clamp(v^ + (wh > 0 ? step : -step), lo, hi)
+		if ui.shift do nv = slider_chunk(v^, lo, hi, suffix, curve, wh > 0 ? 1 : -1)
 		if nv != v^ {
 			v^ = nv
 			changed = true
@@ -109,8 +109,8 @@ ocombo :: proc(key: string, w: i32, items: []string, cur: int, tip: Tip, id := "
 	}
 	if len(items) > 1 {
 		dir := 0
-		if n.hovered && ui.wheel != 0 {
-			dir = ui.wheel > 0 ? -1 : 1
+		if wh := wheel_take(n.hovered); wh != 0 {
+			dir = wh > 0 ? -1 : 1
 		} else if n.hovered || is_open {
 			if IsKeyPressed(.UP) do dir = -1
 			else if IsKeyPressed(.DOWN) do dir = 1

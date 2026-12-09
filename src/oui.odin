@@ -111,7 +111,8 @@ oui_begin_frame :: proc() {
 			if ui.pressed[i] do inp.mouse_pressed += {b}
 			if ui.released[i] do inp.mouse_released += {b}
 		}
-		inp.wheel = {ui.wheel_h, ui.wheel}
+		// a wheel gesture that began on a combo or slider changes only that: the panel around it stays put
+		if wheel_owner != .Control do inp.wheel = {ui.wheel_h, ui.wheel}
 	}
 	if oui.wants_keyboard(uictx) {
 		sb := strings.builder_make(context.temp_allocator)
