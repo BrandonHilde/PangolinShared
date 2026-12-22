@@ -729,7 +729,10 @@ draw_tex :: proc(t: Texture, src: sdl.FRect, dst: sdl.FRect, tint := WHITE) {
 }
 
 // A texture tiled over `dst` (each repeat is `cell` logical units wide and tall).
-draw_tex_tiled :: proc(t: Texture, dst: sdl.FRect, cell: f32) {
+draw_tex_tiled :: proc(t: Texture, dst_in: sdl.FRect, cell: f32) {
+	// on whole pixels, as draw_tex: what is drawn over it in the same box then covers it completely
+	dst: sdl.FRect
+	dst.x, dst.y, dst.w, dst.h = snap_box(dst_in.x, dst_in.y, dst_in.w, dst_in.h)
 	sdl.SetTextureColorMod(t.t, 255, 255, 255)
 	sdl.SetTextureAlphaMod(t.t, 255)
 	u, v := dst.w / cell, dst.h / cell
