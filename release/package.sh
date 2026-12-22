@@ -15,7 +15,7 @@ if [ ! -f "src/brand.odin" ]; then
 	exit 1
 fi
 name="$(sed -n 's/^APP_NAME :: "\(.*\)".*/\1/p' src/brand.odin)"         # Pangolin Paints
-version="$(sed -n 's/^APP_VERSION :: "\(.*\)".*/\1/p' src/brand.odin)"   # 0.9.0-beta
+version="$(sed -n 's/^APP_VERSION :: "\(.*\)".*/\1/p' src/brand.odin)"   # 1.0.0
 out="dist/$app-$version-$os"
 rm -rf "$out"
 mkdir -p "$out"

@@ -1,7 +1,7 @@
 {{NAME}} {{VERSION}} for macOS
 =======================================
 
-This is a beta: thank you for trying it. Please tell us what goes wrong (see "Reporting a problem" below).
+Thank you for using {{NAME}}. Please tell us what goes wrong (see "Reporting a problem" below).
 It runs on Macs with Apple silicon (M1 or newer) and macOS 11 or later.
 
 
@@ -12,7 +12,7 @@ Starting it
 
 2. Drag "{{NAME}}" to your Applications folder (or anywhere you like).
 
-3. Double-click it. The first time, macOS will stop it, because the beta isn't notarized by Apple yet
+3. Double-click it. The first time, macOS will stop it, because the app isn't notarized by Apple yet
    (that needs a paid developer account). Nothing is wrong with it. To let it run:
 
    macOS 15 (Sequoia) or later:

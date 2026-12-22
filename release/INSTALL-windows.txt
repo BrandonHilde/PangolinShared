@@ -1,7 +1,7 @@
 {{NAME}} {{VERSION}} for Windows
 =========================================
 
-This is a beta: thank you for trying it. Please tell us what goes wrong (see "Reporting a problem" below).
+Thank you for using {{NAME}}. Please tell us what goes wrong (see "Reporting a problem" below).
 
 
 Starting it
@@ -13,7 +13,7 @@ Starting it
 2. Open the extracted folder and double-click {{APP}}.exe.
 
 3. The first time, Windows will probably show a blue box: "Windows protected your PC".
-   This is because the beta isn't signed with a paid certificate yet, not because anything is wrong.
+   This is because the app isn't signed with a paid certificate yet, not because anything is wrong.
    Click "More info", then "Run anyway". Windows remembers, so this happens only once.
 
 Nothing else needs installing. Keep the files in the folder together: {{APP}}.exe needs SDL3.dll next to it.

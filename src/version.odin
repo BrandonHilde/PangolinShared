@@ -13,7 +13,7 @@ app_commit :: proc() -> string {
 	return strings.trim_prefix(APP_COMMIT_DEFINE, "g")
 }
 
-// "Pangolin Paints 0.9.0-beta (1a2b3c4)"
+// "Pangolin Paints 1.0.0 (1a2b3c4)"
 app_version_line :: proc() -> string {
 	if app_commit() == "" do return fmt.tprintf("%s %s", APP_NAME, APP_VERSION)
 	return fmt.tprintf("%s %s (%s)", APP_NAME, APP_VERSION, app_commit())
@@ -25,7 +25,7 @@ version_print :: proc() {
 	fmt.printfln("Settings, workspaces and macros: %s", gfx_data_dir())
 }
 
-// "0.9.0-beta (1a2b3c4)", for the About box.
+// "1.0.0 (1a2b3c4)", for the About box.
 app_version_short :: proc() -> string {
 	if app_commit() == "" do return APP_VERSION
 	return fmt.tprintf("%s (%s)", APP_VERSION, app_commit())
